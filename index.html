@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="noindex">
+<title>Kamera Absen · ARiAWORKS</title>
+<style>
+:root{--bg:#1B1B1B;--card:#242424;--line:#3A3A3A;--ink:#F2F2F2;--ink2:#A9A9A9;--lime:#DCFE00;--on-lime:#111;--bad:#FF6B6B}
+@media (prefers-color-scheme:light){:root{--bg:#EDEDED;--card:#FFFFFF;--line:#D4D4D4;--ink:#161616;--ink2:#5E5E5E;--bad:#E03131}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font-family:"Rubik",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;padding:16px}
+.wrap{width:min(100%,440px);background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:16px}
+h1{margin:0;font-size:20px;font-weight:900;letter-spacing:-.01em}
+p{margin:0;color:var(--ink2);font-size:14px;line-height:1.5}
+.frame{position:relative;width:100%;aspect-ratio:1/1;border-radius:16px;overflow:hidden;background:#000;display:grid;place-items:center}
+video,img{width:100%;height:100%;object-fit:cover;display:block}
+video{transform:scaleX(-1)}
+.guide{position:absolute;inset:14%;border:2px dashed rgba(255,255,255,.35);border-radius:50%;pointer-events:none}
+.msg{position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center;color:#ddd;font-size:14px;line-height:1.5}
+.row{display:flex;gap:10px}
+button{font:inherit;font-weight:800;font-size:15px;border:0;border-radius:999px;padding:14px 18px;cursor:pointer;flex:1}
+.primary{background:var(--lime);color:var(--on-lime)}
+.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.err{color:var(--bad)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div>
+    <h1>Foto absen masuk</h1>
+    <p id="hint">Posisikan wajah di dalam lingkaran, lalu ambil foto.</p>
+  </div>
+  <div class="frame">
+    <video id="vid" autoplay playsinline muted></video>
+    <img id="shot" alt="Pratinjau foto" hidden>
+    <div class="guide" id="guide"></div>
+    <div class="msg" id="msg">Menyalakan kamera…</div>
+  </div>
+  <div class="row" id="rowTake"><button class="primary" id="take" disabled>Ambil foto</button></div>
+  <div class="row" id="rowSend" hidden><button class="ghost" id="retake">Ulangi</button><button class="primary" id="send">Pakai foto ini</button></div>
+</main>
+<script>
+/* Halaman kamera untuk Dashboard ARiAWORKS.
+   Dibuka sebagai jendela terpisah oleh dashboard (karena bingkai Google Apps Script tidak mengizinkan kamera).
+   Foto dikirim kembali ke jendela dashboard lewat postMessage, hanya ke alamat Google Apps Script. */
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var params=new URLSearchParams(location.search);
+  var target=params.get('o')||'';
+  var okTarget=/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(target);
+  var vid=$('vid'),shot=$('shot'),msg=$('msg'),stream=null,data='';
+  function fail(t){msg.hidden=false;msg.innerHTML='<span class="err">'+t+'</span>';$('take').disabled=true}
+  if(!okTarget||!window.opener){fail('Halaman ini hanya bisa dibuka dari tombol foto di Dashboard ARiAWORKS.');return}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){fail('Browser ini tidak mendukung kamera. Coba Chrome, Edge, atau Safari versi terbaru.');return}
+  function start(){
+    navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:1280}},audio:false}).then(function(s){
+      stream=s;vid.srcObject=s;vid.onloadedmetadata=function(){msg.hidden=true;$('take').disabled=false};
+    }).catch(function(e){
+      if(e&&(e.name==='NotAllowedError'||e.name==='SecurityError'))fail('Izin kamera ditolak. Izinkan kamera untuk halaman ini lewat ikon gembok di bilah alamat, lalu muat ulang.');
+      else if(e&&e.name==='NotFoundError')fail('Kamera tidak ditemukan di perangkat ini.');
+      else fail('Kamera tidak bisa dibuka'+(e&&e.name?' ('+e.name+')':'')+'. Tutup aplikasi lain yang memakai kamera, lalu muat ulang.');
+    });
+  }
+  function stop(){if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}}
+  $('take').onclick=function(){
+    var w=vid.videoWidth,h=vid.videoHeight;if(!w||!h)return;
+    var m=Math.min(w,h),size=480,c=document.createElement('canvas');c.width=c.height=size;
+    var x=c.getContext('2d');x.translate(size,0);x.scale(-1,1); /* simpan seperti cermin, sama dengan pratinjau */
+    x.drawImage(vid,(w-m)/2,(h-m)/2,m,m,0,0,size,size);
+    data=c.toDataURL('image/jpeg',.75);shot.src=data;shot.hidden=false;vid.hidden=true;$('guide').hidden=true;
+    $('rowTake').hidden=true;$('rowSend').hidden=false;$('hint').textContent='Sudah pas? Kirim foto ke dashboard.';
+  };
+  $('retake').onclick=function(){data='';shot.hidden=true;vid.hidden=false;$('guide').hidden=false;$('rowTake').hidden=false;$('rowSend').hidden=true;$('hint').textContent='Posisikan wajah di dalam lingkaran, lalu ambil foto.'};
+  $('send').onclick=function(){
+    if(!data)return;
+    try{window.opener.postMessage({type:'aria-cam',foto:data},target)}catch(e){fail('Dashboard sudah ditutup. Buka lagi dashboard, lalu ambil foto ulang.');return}
+    stop();$('send').disabled=true;$('hint').textContent='Foto terkirim. Jendela ini akan tertutup.';
+    setTimeout(function(){window.close()},400);
+  };
+  window.addEventListener('pagehide',stop);
+  start();
+})();
+</script>
+</body>
+</html>
